@@ -1,13 +1,15 @@
+import {
+    ensureBackendReady,
+} from "@/src/components/BackendInitializer";
+
 const API_URL =
     process.env.NEXT_PUBLIC_API_URL;
-
 
 if (!API_URL) {
     throw new Error(
         "NEXT_PUBLIC_API_URL environment variable is not configured."
     );
 }
-
 
 export interface RegisteredCafeAmenities {
     wifi: boolean;
@@ -21,7 +23,6 @@ export interface RegisteredCafeAmenities {
     wheelchair_accessible: boolean;
 }
 
-
 export interface RegisteredCafeDayHours {
     enabled: boolean;
 
@@ -30,7 +31,6 @@ export interface RegisteredCafeDayHours {
 
     is_24_hours: boolean;
 }
-
 
 export interface RegisteredCafeOpeningHours {
     monday: RegisteredCafeDayHours;
@@ -47,7 +47,6 @@ export interface RegisteredCafeOpeningHours {
 
     sunday: RegisteredCafeDayHours;
 }
-
 
 export interface RegisteredCafeApiResponse {
     id: number;
@@ -79,7 +78,6 @@ export interface RegisteredCafeApiResponse {
     status: string;
 }
 
-
 export interface RegisteredCafeUpdatePayload {
     name: string;
 
@@ -102,7 +100,6 @@ export interface RegisteredCafeUpdatePayload {
     opening_hours:
         RegisteredCafeOpeningHours;
 }
-
 
 export interface CafeRegistrationPayload {
     cafe_name: string;
@@ -132,7 +129,6 @@ export interface CafeRegistrationPayload {
     password: string;
 }
 
-
 interface RegisterCafeParams {
     payload:
         CafeRegistrationPayload;
@@ -142,7 +138,6 @@ interface RegisterCafeParams {
     galleryImages?: File[];
 }
 
-
 /* =========================================================
    GET ALL
 ========================================================= */
@@ -150,26 +145,47 @@ interface RegisterCafeParams {
 export async function getRegisteredCafes(): Promise<
     RegisteredCafeApiResponse[]
 > {
-    const response =
-        await fetch(
+    await ensureBackendReady();
+
+    const controller = new AbortController();
+
+    const timeout = setTimeout(() => {
+        controller.abort();
+    }, 30000);
+
+    try {
+        const response = await fetch(
             `${API_URL}/api/cafes/registered`,
             {
-                cache:
-                    "no-store",
+                cache: "no-store",
+                signal: controller.signal,
             }
         );
 
+        if (!response.ok) {
+            throw new Error(
+                `Failed to fetch registered cafes: ${response.status} ${response.statusText}`
+            );
+        }
 
-    if (!response.ok) {
-        throw new Error(
-            `Failed to fetch registered cafes: ${response.status} ${response.statusText}`
-        );
+        return await response.json();
+
+    } catch (error) {
+        if (
+            error instanceof DOMException &&
+            error.name === "AbortError"
+        ) {
+            throw new Error(
+                "Registered cafés are taking longer than expected to load."
+            );
+        }
+
+        throw error;
+
+    } finally {
+        clearTimeout(timeout);
     }
-
-
-    return response.json();
 }
-
 
 /* =========================================================
    GET ONE
@@ -189,30 +205,26 @@ export async function getRegisteredCafe(
             }
         );
 
-
     if (!response.ok) {
         throw new Error(
             `Failed to fetch registered cafe: ${response.status} ${response.statusText}`
         );
     }
 
-
     return response.json();
 }
-
 
 /* =========================================================
    REGISTER
 ========================================================= */
 
 export async function registerCafe({
-                                       payload,
-                                       coverImage,
-                                       galleryImages = [],
-                                   }: RegisterCafeParams): Promise<RegisteredCafeApiResponse> {
+    payload,
+    coverImage,
+    galleryImages = [],
+}: RegisterCafeParams): Promise<RegisteredCafeApiResponse> {
     const formData =
         new FormData();
-
 
     formData.append(
         "payload",
@@ -221,14 +233,12 @@ export async function registerCafe({
         )
     );
 
-
     if (coverImage) {
         formData.append(
             "cover_image",
             coverImage
         );
     }
-
 
     galleryImages.forEach(
         (image) => {
@@ -239,7 +249,6 @@ export async function registerCafe({
         }
     );
 
-
     const response =
         await fetch(
             `${API_URL}/api/cafes/register`,
@@ -248,10 +257,9 @@ export async function registerCafe({
                     "POST",
 
                 body:
-                formData,
+                    formData,
             }
         );
-
 
     if (!response.ok) {
         throw await buildApiError(
@@ -260,10 +268,8 @@ export async function registerCafe({
         );
     }
 
-
     return response.json();
 }
-
 
 /* =========================================================
    UPDATE
@@ -292,7 +298,6 @@ export async function updateRegisteredCafe(
             }
         );
 
-
     if (!response.ok) {
         throw await buildApiError(
             response,
@@ -300,10 +305,8 @@ export async function updateRegisteredCafe(
         );
     }
 
-
     return response.json();
 }
-
 
 /* =========================================================
    ERROR
@@ -317,7 +320,6 @@ async function buildApiError(
         const data =
             await response.json();
 
-
         if (
             typeof data.detail ===
             "string"
@@ -326,7 +328,6 @@ async function buildApiError(
                 data.detail
             );
         }
-
 
         if (
             Array.isArray(
@@ -346,7 +347,6 @@ async function buildApiError(
                     )
                     .join(", ");
 
-
             return new Error(
                 message
             );
@@ -355,7 +355,6 @@ async function buildApiError(
     } catch {
         // fallback
     }
-
 
     return new Error(
         fallback
