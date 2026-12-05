@@ -6,11 +6,12 @@ import {
 } from "react";
 
 import { SiteHeader } from "@/src/components/SiteHeaders";
-import { BackgroundEffects } from "@/src/components/BackgroundEffects"
+import { BackgroundEffects } from "@/src/components/BackgroundEffects";
 
 import { LocationSearch } from "@/src/features/cafes/components/LocationSearch";
 import { DiscoveryMapClient } from "@/src/features/cafes/components/DiscoveryMapClient";
 import { CafeGrid } from "@/src/features/cafes/components/CafeGrid";
+import { CafeLoadingSkeleton } from "@/src/features/cafes/components/CafeLoadingSkeleton";
 
 import type { LocationSearchResult } from "@/src/features/cafes/types/location";
 
@@ -19,38 +20,16 @@ import type {
     Coordinates,
 } from "@/src/features/cafes/types/cafe";
 
-import { getNearbyCafes } from "@/src/features/cafes/api/cafes.api";
-
-import {
-    getRegisteredCafes,
-    type RegisteredCafeApiResponse,
+import type {
+    RegisteredCafeApiResponse,
 } from "@/src/features/cafes/api/registered-cafes.api";
 
 import { useGeolocation } from "@/src/features/cafes/hooks/useGeolocation";
-
+import { useCafeDiscovery } from "@/src/features/cafes/hooks/useCafeDiscovery";
 
 const SEARCH_RADIUS_METERS = 3000;
 
-
 export function CafeFinder() {
-    const [cafes, setCafes] =
-        useState<Cafe[]>([]);
-
-    const [
-        isLoadingCafes,
-        setIsLoadingCafes,
-    ] = useState(false);
-
-    const [
-        fetchError,
-        setFetchError,
-    ] = useState<string | null>(null);
-
-    const [
-        hasSearched,
-        setHasSearched,
-    ] = useState(false);
-
     const [
         selectedLocationName,
         setSelectedLocationName,
@@ -59,9 +38,7 @@ export function CafeFinder() {
     const [
         searchCenter,
         setSearchCenter,
-    ] = useState<Coordinates | null>(
-        null
-    );
+    ] = useState<Coordinates | null>(null);
 
     const {
         coordinates,
@@ -69,6 +46,21 @@ export function CafeFinder() {
         error: locationError,
         requestLocation,
     } = useGeolocation();
+
+    const {
+        cafes,
+        error: fetchError,
+        warning,
+        isInitializing,
+        isLoading: isLoadingCafes,
+        hasSearched,
+        discover,
+        retry,
+    } = useCafeDiscovery({
+        radius: SEARCH_RADIUS_METERS,
+        convertRegisteredCafe,
+        mergeCafeSources,
+    });
 
     const isLoading =
         locationStatus === "loading" ||
@@ -79,99 +71,10 @@ export function CafeFinder() {
         [cafes]
     );
 
-
-    async function loadNearbyCafes(
-        targetCoordinates: Coordinates
-    ) {
-        setFetchError(null);
-        setHasSearched(false);
-        setIsLoadingCafes(true);
-
-        try {
-            /*
-             * OSM is the primary discovery source.
-             *
-             * Registered cafes are loaded separately so
-             * a temporary failure in that endpoint does
-             * not prevent normal discovery.
-             */
-            const [
-                nearbyResponse,
-                registeredResult,
-            ] = await Promise.all([
-                getNearbyCafes({
-                    ...targetCoordinates,
-                    radius:
-                    SEARCH_RADIUS_METERS,
-                }),
-
-                getRegisteredCafes()
-                    .then((data) => ({
-                        success: true as const,
-                        data,
-                    }))
-                    .catch(() => ({
-                        success: false as const,
-                        data: [],
-                    })),
-            ]);
-
-            const osmCafes =
-                nearbyResponse.cafes;
-
-            const registeredCafes =
-                registeredResult.success
-                    ? registeredResult.data
-                        .map(
-                            (
-                                registeredCafe
-                            ) =>
-                                convertRegisteredCafe(
-                                    registeredCafe,
-                                    targetCoordinates
-                                )
-                        )
-                        .filter(
-                            (
-                                cafe
-                            ): cafe is Cafe =>
-                                cafe !== null
-                        )
-                        .filter(
-                            (cafe) =>
-                                cafe.distance_meters <=
-                                SEARCH_RADIUS_METERS
-                        )
-                    : [];
-
-            const mergedCafes =
-                mergeCafeSources(
-                    osmCafes,
-                    registeredCafes
-                );
-
-            setCafes(mergedCafes);
-            setHasSearched(true);
-        } catch (error) {
-            setCafes([]);
-
-            setFetchError(
-                error instanceof Error
-                    ? error.message
-                    : "An unexpected error occurred."
-            );
-        } finally {
-            setIsLoadingCafes(false);
-        }
-    }
-
-
     async function handleUseMyLocation() {
         setSelectedLocationName(
             "Current location"
         );
-
-        setFetchError(null);
 
         try {
             const currentCoordinates =
@@ -181,7 +84,7 @@ export function CafeFinder() {
                 currentCoordinates
             );
 
-            await loadNearbyCafes(
+            await discover(
                 currentCoordinates
             );
         } catch {
@@ -192,7 +95,6 @@ export function CafeFinder() {
         }
     }
 
-
     async function handleLocationSelect(
         location: LocationSearchResult
     ) {
@@ -200,28 +102,27 @@ export function CafeFinder() {
             location.name
         );
 
-        const targetCoordinates: Coordinates =
-            {
-                latitude:
+        const targetCoordinates: Coordinates = {
+            latitude:
                 location.latitude,
 
-                longitude:
+            longitude:
                 location.longitude,
-            };
+        };
 
         setSearchCenter(
             targetCoordinates
         );
 
-        await loadNearbyCafes(
+        await discover(
             targetCoordinates
         );
     }
 
-
     const error =
-        locationError ?? fetchError;
-
+        selectedLocationName === "Current location"
+            ? locationError ?? fetchError
+            : fetchError;
 
     return (
         <div className="relative min-h-screen overflow-hidden bg-[#080808]">
@@ -284,9 +185,11 @@ export function CafeFinder() {
                                         className="group inline-flex h-14 cursor-pointer items-center justify-center gap-3 rounded-full bg-[#b8ff65] px-7 text-sm font-semibold text-black transition duration-300 hover:scale-[1.02] hover:bg-[#c5ff7e] disabled:cursor-not-allowed disabled:opacity-50"
                                     >
                                         <span>
-                                            {isLoading
-                                                ? "Finding places..."
-                                                : "Use my location"}
+                                            {isInitializing
+                                                ? "Connecting..."
+                                                : isLoading
+                                                    ? "Finding places..."
+                                                    : "Use my location"}
                                         </span>
 
                                         <span className="transition-transform duration-300 group-hover:translate-x-1">
@@ -325,8 +228,11 @@ export function CafeFinder() {
                                         </p>
                                     )}
 
-                                {error && (
-                                    <div className="mt-6 rounded-2xl border border-red-400/20 bg-red-400/[0.06] px-5 py-4 text-sm text-red-200">
+                                {error && !isLoading && (
+                                    <div
+                                        role="alert"
+                                        className="mt-6 rounded-2xl border border-red-400/20 bg-red-400/[0.06] px-5 py-4 text-sm text-red-200"
+                                    >
                                         {
                                             error
                                         }
@@ -348,6 +254,9 @@ export function CafeFinder() {
                             isLoading={
                                 isLoading
                             }
+                            isInitializing={
+                                isInitializing
+                            }
                             cafes={cafes}
                             center={
                                 searchCenter
@@ -356,13 +265,57 @@ export function CafeFinder() {
                     </section>
 
                     <section className="pt-14 lg:pt-20">
-                        {hasSearched ? (
-                            <CafeGrid
-                                cafes={cafes}
-                                locationName={
-                                    selectedLocationName
+                        {isLoading ? (
+                            <CafeLoadingSkeleton
+                                isInitializing={
+                                    isInitializing
                                 }
                             />
+                        ) : fetchError ? (
+                            <div
+                                role="alert"
+                                className="rounded-[32px] border border-white/[0.08] bg-white/[0.025] px-8 py-16 text-center"
+                            >
+                                <span className="text-[10px] font-medium uppercase tracking-[0.24em] text-[#b8ff65]">
+                                    Discovery
+                                </span>
+
+                                <h2 className="mt-4 text-3xl font-semibold tracking-[-0.04em] text-white">
+                                    Let&apos;s try again.
+                                </h2>
+
+                                <p className="mx-auto mt-4 max-w-md text-sm leading-7 text-white/45">
+                                    {fetchError}
+                                </p>
+
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        void retry();
+                                    }}
+                                    className="mt-8 inline-flex h-12 cursor-pointer items-center justify-center rounded-full bg-[#b8ff65] px-7 text-sm font-semibold text-black transition duration-300 hover:bg-[#c5ff7e]"
+                                >
+                                    Try again
+                                </button>
+                            </div>
+                        ) : hasSearched ? (
+                            <>
+                                {warning && (
+                                    <div
+                                        role="status"
+                                        className="mb-8 rounded-2xl border border-[#b8ff65]/15 bg-[#b8ff65]/[0.04] px-5 py-4 text-sm leading-6 text-white/60"
+                                    >
+                                        {warning}
+                                    </div>
+                                )}
+
+                                <CafeGrid
+                                    cafes={cafes}
+                                    locationName={
+                                        selectedLocationName
+                                    }
+                                />
+                            </>
                         ) : (
                             <EmptyDiscoveryState />
                         )}
@@ -417,19 +370,19 @@ function convertRegisteredCafe(
         osm_type: "registered",
 
         name:
-        registeredCafe.name,
+            registeredCafe.name,
 
         latitude:
-        registeredCafe.latitude,
+            registeredCafe.latitude,
 
         longitude:
-        registeredCafe.longitude,
+            registeredCafe.longitude,
 
         distance_meters:
-        distanceMeters,
+            distanceMeters,
 
         distance_km:
-        distanceKm,
+            distanceKm,
 
         display_distance:
             formatDistance(
@@ -437,17 +390,17 @@ function convertRegisteredCafe(
             ),
 
         address:
-        registeredCafe.address,
+            registeredCafe.address,
 
         phone: null,
 
         website:
-        registeredCafe.website,
+            registeredCafe.website,
 
         facebook: null,
 
         instagram:
-        registeredCafe.instagram,
+            registeredCafe.instagram,
 
         has_contact_info:
             Boolean(
@@ -463,12 +416,12 @@ function convertRegisteredCafe(
         cuisine: null,
 
         wifi:
-        registeredCafe.amenities
-            .wifi,
+            registeredCafe.amenities
+                .wifi,
 
         outdoor_seating:
-        registeredCafe.amenities
-            .outdoor_seating,
+            registeredCafe.amenities
+                .outdoor_seating,
 
         wheelchair:
             registeredCafe.amenities
@@ -482,41 +435,41 @@ function convertRegisteredCafe(
         source: "registered",
 
         registered_id:
-        registeredCafe.id,
+            registeredCafe.id,
 
         slug:
-        registeredCafe.slug,
+            registeredCafe.slug,
 
         city:
-        registeredCafe.city,
+            registeredCafe.city,
 
         area:
-        registeredCafe.area,
+            registeredCafe.area,
 
         description:
-        registeredCafe.description,
+            registeredCafe.description,
 
         cover_image_url:
-        registeredCafe.cover_image_url,
+            registeredCafe.cover_image_url,
 
         gallery_image_urls:
-        registeredCafe.gallery_image_urls,
+            registeredCafe.gallery_image_urls,
 
         outlets:
-        registeredCafe.amenities
-            .outlets,
+            registeredCafe.amenities
+                .outlets,
 
         work_friendly:
-        registeredCafe.amenities
-            .work_friendly,
+            registeredCafe.amenities
+                .work_friendly,
 
         pet_friendly:
-        registeredCafe.amenities
-            .pet_friendly,
+            registeredCafe.amenities
+                .pet_friendly,
 
         wheelchair_accessible:
-        registeredCafe.amenities
-            .wheelchair_accessible,
+            registeredCafe.amenities
+                .wheelchair_accessible,
     };
 }
 
@@ -706,7 +659,7 @@ function formatOpeningHours(
     const hours =
         cafe.opening_hours[
             today as keyof typeof cafe.opening_hours
-            ];
+        ];
 
     if (!hours) {
         return null;
@@ -724,7 +677,6 @@ function formatOpeningHours(
 }
 
 
-
 /*
  * =========================================================
  * DISCOVERY VISUAL
@@ -740,6 +692,8 @@ interface DiscoveryVisualProps {
 
     isLoading: boolean;
 
+    isInitializing: boolean;
+
     cafes: Cafe[];
 
     center: Coordinates | null;
@@ -747,13 +701,14 @@ interface DiscoveryVisualProps {
 
 
 function DiscoveryVisual({
-                             cafeCount,
-                             nearestCafe,
-                             locationName,
-                             isLoading,
-                             cafes,
-                             center,
-                         }: DiscoveryVisualProps) {
+    cafeCount,
+    nearestCafe,
+    locationName,
+    isLoading,
+    isInitializing,
+    cafes,
+    center,
+}: DiscoveryVisualProps) {
     return (
         <div className="relative mx-auto w-full max-w-[680px]">
             <div className="relative aspect-[1.06/1] overflow-hidden rounded-[36px] border border-white/[0.09] bg-[#101010]">
@@ -846,15 +801,37 @@ function DiscoveryVisual({
 
                 <div className="absolute bottom-6 left-6 right-6 z-[500] rounded-[26px] border border-white/10 bg-black/75 p-5 shadow-[0_25px_80px_rgba(0,0,0,0.5)] backdrop-blur-2xl sm:p-6">
                     {isLoading ? (
-                        <div>
-                            <p className="text-[10px] uppercase tracking-[0.2em] text-[#b8ff65]">
-                                Searching
-                            </p>
+                        <div
+                            role="status"
+                            aria-live="polite"
+                        >
+                            <div className="flex items-center gap-3">
+                                <span className="relative flex h-2 w-2">
+                                    <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[#b8ff65] opacity-50 motion-reduce:animate-none" />
+
+                                    <span className="relative inline-flex h-2 w-2 rounded-full bg-[#b8ff65]" />
+                                </span>
+
+                                <p className="text-[10px] uppercase tracking-[0.2em] text-[#b8ff65]">
+                                    {isInitializing
+                                        ? "Connecting"
+                                        : "Searching"}
+                                </p>
+                            </div>
 
                             <p className="mt-3 text-xl font-medium text-white/80">
-                                Looking around
-                                the area...
+                                {isInitializing
+                                    ? "Getting things ready..."
+                                    : "Looking around the area..."}
                             </p>
+
+                            {isInitializing && (
+                                <p className="mt-2 text-xs leading-5 text-white/40">
+                                    Your results will appear
+                                    automatically once our
+                                    discovery service is ready.
+                                </p>
+                            )}
                         </div>
                     ) : nearestCafe ? (
                         <div className="flex items-end justify-between gap-6">
@@ -954,10 +931,10 @@ function EmptyDiscoveryState() {
                     },
                 ].map(
                     ({
-                         number,
-                         title,
-                         icon: Icon,
-                     }) => (
+                        number,
+                        title,
+                        icon: Icon,
+                    }) => (
                         <div
                             key={number}
                             className="group relative min-h-[220px] overflow-hidden bg-[#0d0d0d] p-7 transition duration-300 hover:bg-[#111111]"
@@ -1070,5 +1047,3 @@ function CompassIcon() {
         </svg>
     );
 }
-
-
