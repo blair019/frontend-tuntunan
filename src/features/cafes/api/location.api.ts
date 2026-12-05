@@ -1,4 +1,10 @@
-import type { LocationSearchResponse } from "../types/location";
+import type {
+    LocationSearchResponse,
+} from "../types/location";
+
+import {
+    ensureBackendReady,
+} from "@/src/components/BackendInitializer";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL;
 
@@ -15,10 +21,19 @@ interface SearchLocationsParams {
 }
 
 export async function searchLocations({
-                                          query,
-                                          limit = 5,
-                                          signal,
-                                      }: SearchLocationsParams): Promise<LocationSearchResponse> {
+    query,
+    limit = 5,
+    signal,
+}: SearchLocationsParams): Promise<LocationSearchResponse> {
+    await ensureBackendReady(signal);
+
+    if (signal?.aborted) {
+        throw new DOMException(
+            "Request aborted",
+            "AbortError"
+        );
+    }
+
     const searchParams = new URLSearchParams({
         q: query,
         limit: limit.toString(),
